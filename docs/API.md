@@ -57,7 +57,7 @@ Privilege escalation is prevented: an API key can only mint keys whose scopes ar
 | `webhooks:manage` | Register, list, delete and rotate webhooks, and read or replay deliveries | every `/webhooks` route: `POST /webhooks`<br>`GET /webhooks`<br>`DELETE /webhooks/:id`<br>`POST /webhooks/:id/rotate-secret`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/deliveries/:id/replay` | Yes |
 | `api-keys:manage` | Create, list, and revoke API keys | `POST /api-keys`<br>`GET /api-keys`<br>`DELETE /api-keys/:id` | No (opt-in) |
 | `offramp:initiate` | Initiate off-ramp cash-out, submit transfers, manage KYC, and anchor sessions | `POST /links/:id/cash-out`<br>`GET /links/:id/cash-out/transfer`<br>`POST /links/:id/cash-out/transfer-sent`<br>every `/seller/kyc` route (`GET`/`PUT /seller/kyc`, `PUT /seller/kyc/files`, `/seller/kyc/disclosures`, `/seller/kyc/consent`, `/seller/kyc/prefill-consent`; the consent, prefill-consent, disclosure and file routes are additionally session-only)<br>`GET /seller/anchor-auth`<br>`POST /seller/anchor-auth/challenge`<br>`POST /seller/anchor-auth`<br>`DELETE /seller/anchor-auth` | No (opt-in) |
-| `refunds:initiate` | Preflight, prepare, and submit seller-signed refunds to buyers | `GET /links/:id/refunds/preflight`<br>`POST /links/:id/refunds`<br>`POST /links/:id/refunds/:refundId/submit`<br>`GET /links/:id/refunds` | No (opt-in) |
+| `refunds:initiate` | Preflight, prepare, and submit seller-signed refunds to buyers (planned, behind `REFUNDS_ENABLED`; only `preflight` is implemented so far) | `GET /links/:id/refunds/preflight`<br>`POST /links/:id/refunds` *(planned)*<br>`POST /links/:id/refunds/:refundId/submit` *(planned)*<br>`GET /links/:id/refunds` *(planned)* | No (opt-in) |
 
 ## Conventions
 
@@ -571,7 +571,7 @@ authenticated seller (returns 404 for links belonging to other sellers).
 created by mistake. No request body. Idempotent: cancelling a link that is
 already `cancelled` is a successful no-op and sends no second webhook. A
 cancelled link can no longer be paid; a payment that still arrives for it is
-recorded as `payment.unmatched` so the seller can refund the buyer (see [Refunds](#refunds)).
+recorded as `payment.unmatched`.
 Cancelling never reverses an on-chain payment.
 
 **200** — the updated link (same fields as `link` in `POST /links`, shortened here)
@@ -595,7 +595,7 @@ Fires the `link.cancelled` webhook.
 | `401` | `unauthorized` | No or invalid credential | Sign in again |
 | `403` | `missing_scope` | API key lacks `links:write` | Use a key with the scope |
 | `404` | `not_found` | Unknown link, or another seller's link | Check the id |
-| `409` | `Link cannot be cancelled (is "<status>")` | The state machine does not allow `cancelled` from the link's current status (for example `paid` or `offramp_pending`) | Refund the buyer instead (see [Refunds](#refunds)) |
+| `409` | `Link cannot be cancelled (is "<status>")` | The state machine does not allow `cancelled` from the link's current status (for example `paid` or `offramp_pending`) | Refund the buyer out of band (or via [Refunds](#refunds) once enabled) |
 
 ---
 
@@ -783,6 +783,9 @@ settled.
 
 ## Refunds
 
+> **Status: Planned, behind `REFUNDS_ENABLED`, not live.**
+> Refunds are turned off on every deployment (`REFUNDS_ENABLED` is disabled by default, [#530](https://github.com/determined-001/Quay/issues/530)) and will remain off until the remaining refund routes and the live testnet end-to-end test ([#542](https://github.com/determined-001/Quay/issues/542)) pass. Currently only `GET /links/:id/refunds/preflight` is implemented (gated behind `REFUNDS_ENABLED`); `POST /links/:id/refunds`, `POST /links/:id/refunds/:refundId/submit`, `GET /links/:id/refunds`, and the `link.refunded` / `refund.failed` webhooks are planned.
+
 For the merchant's guide (how to refund from the dashboard, why the wallet signs,
 and troubleshooting buyer accounts), see [`MERCHANT-REFUNDS.md`](MERCHANT-REFUNDS.md).
 
@@ -873,6 +876,8 @@ GET /links/lnk_ueeh4nl1m1/refunds/preflight?payment=b166269ace8a96efe8356f966141
 
 | Status | `error` | `reason` | When | What the client should do |
 | --- | --- | --- | --- | --- |
+| `400` | `invalid_query` | — | `payment` or `amount` query parameter is missing | Provide both `payment` and `amount` |
+| `400` | `invalid_payment` | — | `payment` is not in `<txHash>:<operationId>` format | Fix the `payment` parameter |
 | `400` | `invalid_refund_amount` | — | `amount` is not a positive decimal string or has >7 decimals | Fix the amount parameter |
 | `401` | `unauthorized` | — | Missing or invalid authentication | Sign in again |
 | `403` | `missing_scope` | — | API key lacks `refunds:initiate` | Use a key with the scope |
@@ -886,7 +891,7 @@ GET /links/lnk_ueeh4nl1m1/refunds/preflight?payment=b166269ace8a96efe8356f966141
 
 ---
 
-## `POST /links/:id/refunds`
+## `POST /links/:id/refunds` *(planned, behind `REFUNDS_ENABLED`, not live)*
 
 **Requires auth** and the `refunds:initiate` scope. Prepares an unsigned refund
 transaction for the seller's wallet to sign.
@@ -950,7 +955,7 @@ Supports [`Idempotency-Key`](#idempotency). Uses strict rate limiting.
 
 ---
 
-## `POST /links/:id/refunds/:refundId/submit`
+## `POST /links/:id/refunds/:refundId/submit` *(planned, behind `REFUNDS_ENABLED`, not live)*
 
 **Requires auth** and the `refunds:initiate` scope. Accepts the seller-signed
 refund transaction, validates that it matches the prepared transaction exactly,
@@ -1003,7 +1008,7 @@ Uses strict rate limiting.
 
 ---
 
-## `GET /links/:id/refunds`
+## `GET /links/:id/refunds` *(planned, behind `REFUNDS_ENABLED`, not live)*
 
 **Requires auth** and `links:read` or `refunds:initiate` scope. Returns all
 refunds created for this payment link, with cumulative totals.
@@ -2342,8 +2347,8 @@ registered URL.
 | `link.cancelled`        | seller voided the link                              |
 | `link.expired`          | TTL elapsed before payment confirmed                |
 | `payment.unmatched`     | a payment arrived matching an expired or cancelled link |
-| `link.refunded`         | a seller-signed refund confirmed on the ledger      |
-| `refund.failed`         | a submitted refund failed on-chain                  |
+| `link.refunded`         | *(planned, behind `REFUNDS_ENABLED`, not live)* a seller-signed refund confirmed on the ledger |
+| `refund.failed`         | *(planned, behind `REFUNDS_ENABLED`, not live)* a submitted refund failed on-chain |
 | `offramp.settled`       | a cash-out job settled                              |
 | `offramp.failed`        | a cash-out job failed                               |
 | `offramp.transfer_required` | anchor has published deposit instructions; the seller's wallet must send USDC to the anchor to fund the withdrawal |
@@ -2402,7 +2407,7 @@ The `transfer` object contains the SEP-6 deposit instructions the seller's walle
 }
 ```
 
-#### Body for `link.refunded`
+#### Body for `link.refunded` *(planned, behind `REFUNDS_ENABLED`, not live)*
 Fired when a submitted refund is confirmed on the ledger.
 ```json
 {
@@ -2430,7 +2435,7 @@ Fired when a submitted refund is confirmed on the ledger.
 `txHash` in the base payload remains the **payment** transaction hash so existing consumers
 are not misled; the refund transaction hash is provided in `refundTxHash`.
 
-#### Body for `refund.failed`
+#### Body for `refund.failed` *(planned, behind `REFUNDS_ENABLED`, not live)*
 Fired when a submitted refund fails on-chain. Unsigned `prepared` refunds that expire
 without being submitted do not fire this event.
 ```json

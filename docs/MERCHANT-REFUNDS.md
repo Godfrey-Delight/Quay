@@ -1,9 +1,12 @@
 # Refunding a buyer: a guide for merchants
 
-When a customer overpays, cancels an order, or requests a return, you can refund
-them directly from your Quay dashboard or through the API. This guide explains how
-refunds work, what your wallet is asked to sign, and how to resolve issues if a
-buyer's account cannot receive the refund.
+> **Not available yet:** Seller refunds and the dashboard refund UI described in this guide are **not live**. Refunds are off on every deployment (`REFUNDS_ENABLED` is disabled by default, [#530](https://github.com/determined-001/Quay/issues/530)) and will remain off until the refund implementation and live testnet end-to-end test ([#542](https://github.com/determined-001/Quay/issues/542)) pass.
+
+When a customer overpays, cancels an order, or requests a return, this guide
+describes how you will be able to refund them directly from your Quay dashboard
+or through the API once refunds are enabled. It explains how refunds work, what
+your wallet is asked to sign, and how to resolve issues if a buyer's account
+cannot receive the refund.
 
 > A refund here is you paying your buyer back. An anchor refund is the anchor returning a failed cash-out to you.
 
