@@ -47,7 +47,7 @@ API keys carry granular permission scopes (`ALL_SCOPES`). Session tokens from `P
 represent the logged-in seller and implicitly hold all scopes.
 When minting an API key via `POST /api-keys`, omitting `scopes` assigns `DEFAULT_SCOPES`
 (`links:read`, `links:write`, `webhooks:manage`).
-Sensitive capabilities (`offramp:initiate`, `api-keys:manage`) are opt-in and must be explicitly requested.
+Sensitive capabilities (`offramp:initiate`, `refunds:initiate`, `api-keys:manage`) are opt-in and must be explicitly requested.
 Privilege escalation is prevented: an API key can only mint keys whose scopes are a subset of its own.
 
 | Scope | What it allows | Required by routes | Default? |
@@ -59,6 +59,7 @@ Privilege escalation is prevented: an API key can only mint keys whose scopes ar
 | `webhooks:manage` | Register, list, delete and rotate webhooks, and read or replay deliveries | every `/webhooks` route: `POST /webhooks`<br>`GET /webhooks`<br>`DELETE /webhooks/:id`<br>`POST /webhooks/:id/rotate-secret`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/deliveries/:id/replay` | Yes |
 | `api-keys:manage` | Create, list, and revoke API keys | `POST /api-keys`<br>`GET /api-keys`<br>`DELETE /api-keys/:id` | No (opt-in) |
 | `offramp:initiate` | Initiate off-ramp cash-out, submit transfers, manage KYC, and anchor sessions | `POST /links/:id/cash-out`<br>`GET /links/:id/cash-out/transfer`<br>`POST /links/:id/cash-out/transfer-sent`<br>every `/seller/kyc` route (`GET`/`PUT /seller/kyc`, `PUT /seller/kyc/files`, `/seller/kyc/disclosures`, `/seller/kyc/consent`, `/seller/kyc/prefill-consent`; the consent, prefill-consent, disclosure and file routes are additionally session-only)<br>`GET /seller/anchor-auth`<br>`POST /seller/anchor-auth/challenge`<br>`POST /seller/anchor-auth`<br>`DELETE /seller/anchor-auth` | No (opt-in) |
+| `refunds:initiate` | Read a link's payments and refunds, check where a refund would go, prepare it for the seller's wallet to sign, and submit the signed transaction | `GET /links/:id/payments`<br>`GET /links/:id/refunds`<br>`GET /links/:id/refunds/preflight`<br>`POST /links/:id/refunds`<br>`POST /links/:id/refunds/:refundId/submit` | No (opt-in) |
 
 ## Conventions
 
@@ -267,6 +268,7 @@ prints it once (so the endpoint is never open by default, even locally).
 | `payments_matched_total` | `outcome` (`paid`, `underpaid`, `asset_mismatch`, `no_memo`, `unknown_reference`) |
 | `link_status_transitions_total` | `to` |
 | `wallet_submissions_total` | `outcome` (`submitted`, `invalid_xdr`, `rejected`) |
+| `refund_submissions_total` | `outcome` (`submitted`, `replayed`, `unknown`, `invalid_xdr`, `mismatch`, `expired`, `rejected`) — `unknown` is a submit Horizon gave no definite answer to |
 | `webhook_attempts_total` | `result` (`ok`, `error`) — every retry counts separately |
 | `anchor_calls_total` | `method` (`quote`~SEP-38, `initiate`/`status`~SEP-6), `status` (`ok`, `error`, `rejected`) |
 | `anchor_auth_required_total` | `route` (`kyc_get`, `kyc_put`, `quote`, `cash_out`, `poll`) — seller had no live anchor session (403 `anchor_auth_required`); `poll` counts one per poll tick of a blocked job. Not counted by the circuit breaker, so invisible in `anchor_calls_total` |
@@ -640,8 +642,16 @@ payment.
 | `path` | The assets traded through between source and destination, in order. Empty for a direct trade. |
 | `quotedAt`, `expiresAt` | Epoch milliseconds. `expiresAt` is `quotedAt` plus `PATH_QUOTE_TTL_MS` (default 30000). Ask again once it has passed. |
 
+An option is left out when the market is too thin: the API also quotes 1% of the
+amount, and drops any asset whose price per unit for the full amount is more than
+`PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS` (default 300) worse than that, or that has
+no quote for the 1%.
+
 `options` is empty when the account holds nothing it may pay with, when there
-is no path, and when the account does not exist on the ledger.
+is no path, when every path is too thin, and when the account does not exist on
+the ledger. The response then also carries `"reason": "no_path"`: only the link
+asset can pay it. A link with nothing left to pay has an empty list and no
+`reason`.
 
 The response carries `Cache-Control: no-store`.
 
@@ -2478,6 +2488,8 @@ registered URL.
 | `kyc.accepted`          | anchor accepted seller's KYC submission             |
 | `kyc.rejected`          | anchor rejected seller's KYC submission             |
 | `kyc.needs_info`        | anchor requested additional/missing fields          |
+| `link.refunded`         | a refund was confirmed on the ledger (extras: `refundId`, `refundAmount`, `refundTxHash`, `refundDestination`, `paymentTxHash`, `refundedTotal`, `fullyRefunded`) |
+| `refund.failed`         | a submitted refund failed (extras: `refundId`, `refundAmount`, `reason`) |
 
 ### Body
 
