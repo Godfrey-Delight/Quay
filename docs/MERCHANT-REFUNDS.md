@@ -1,6 +1,6 @@
 # Refunding a buyer: a guide for merchants
 
-> **Not available yet:** Seller refunds and the dashboard refund UI described in this guide are **not live**. Refunds are off on every deployment (`REFUNDS_ENABLED` is disabled by default, [#530](https://github.com/determined-001/Quay/issues/530)) and will remain off until the refund implementation and live testnet end-to-end test ([#542](https://github.com/determined-001/Quay/issues/542)) pass.
+> **Not available yet:** refunds are built but switched off on every deployment (`REFUNDS_ENABLED`, off by default). They stay off until the testnet end-to-end test ([#542](https://github.com/determined-001/Quay/issues/542)) passes and a refund signed in a real wallet has been checked by hand.
 
 When a customer overpays, cancels an order, or requests a return, this guide
 describes how you will be able to refund them directly from your Quay dashboard
@@ -41,10 +41,9 @@ To protect you:
 
 ### 1. Select the payment to refund
 
-In your Quay dashboard, open the payment link. Under the link timeline and payments
-table, locate the payment you want to refund and click **Refund**. A link can have
-multiple payments (for example, split payments or top-ups), so refunds are initiated
-against a specific payment operation.
+Press **Refund** on the payment's row in your dashboard, or on the link's own
+page. A link can have more than one payment (a top-up, for example), so you pick
+which one the refund is for.
 
 ### 2. Destination preflight
 
@@ -55,8 +54,9 @@ Stellar ledger. It ensures:
 - The account has enough trustline headroom to receive the refund amount.
 - Whether the destination requires a deposit memo (SEP-29).
 
-If the preflight check succeeds, the refund dialog displays the recipient address and
-allows you to enter the refund amount.
+If the check succeeds, the refund sheet shows where the money will go. That address
+comes from the payment itself and cannot be changed. You confirm it by ticking
+**I've checked this is where the buyer wants the money back**.
 
 ### 3. Enter the amount
 
@@ -68,20 +68,22 @@ You can issue a full refund or a partial refund:
 
 ### 4. Review and sign with your wallet
 
-When you click **Prepare refund**, Quay builds the unsigned transaction and prompts
-your browser wallet extension (e.g. Freighter). The prompt shows:
+When you press the **Refund** button in the sheet (it names the amount), Quay builds
+the transaction, the dashboard checks it against what is on screen, and your wallet
+asks you to sign:
 - **Operation:** Payment
-- **Amount & Asset:** e.g., `0.5 USDC`
-- **Destination:** The buyer's address (or muxed address if they paid from one)
-- **Memo:** `refund <reference>` (or the buyer's specific deposit memo)
+- **Amount & Asset:** for example `0.5 USDC`
+- **Destination:** the address shown in the sheet (a muxed address if the buyer paid from one)
+- **Memo:** `refund <reference>`, or the buyer's deposit memo
 
-Click **Sign** in your wallet.
+If you cancel in the wallet, nothing is sent.
 
 ### 5. Confirmation
 
-Quay receives the signed transaction, verifies it, and submits it to Horizon. The refund
-status changes to `submitted` with a Stellar transaction hash. Once the ledger watcher
-sees the transaction included in a ledger, the refund is marked `confirmed`.
+Quay checks that the signed transaction is the one it built and submits it. The sheet
+shows it as sent and waiting until Quay sees it on the ledger, then as confirmed. If
+the network gives no clear answer, it stays waiting: **do not refund the same money
+again**, Quay settles it from the ledger, which can take ten minutes or more.
 
 ---
 
@@ -98,12 +100,10 @@ specific customer's account.
 - Refunding a pooled account without a memo means the exchange will receive the funds into its
   pool without knowing which user deposited them, causing the buyer's funds to be delayed or lost.
 
-When Quay's preflight check detects `memo_required`:
-- The dashboard or API prompts you: `"The buyer's account requires a memo. Ask them for the correct deposit memo before sending the refund."`
-- You must contact the buyer, obtain their exchange deposit memo, and enter it into the refund
-  prompt before signing.
-- When no memo is required by the buyer's account, Quay automatically defaults the memo to
-  `refund <reference>`.
+When the buyer's account requires a memo:
+- The refund sheet asks for the **Buyer's deposit memo** and its type (text, number or hash).
+- Ask the buyer for the memo shown on their deposit address, and enter it exactly.
+- When the account does not require one, the memo is `refund <reference>`.
 
 ---
 
@@ -114,20 +114,19 @@ you from signing an unexecutable transaction. Here is what each reason means and
 
 | Preflight Reason | What it means | How to resolve |
 | --- | --- | --- |
-| `account_not_found` | The buyer's Stellar account does not exist on the ledger or was closed via an account merge. | Contact the buyer and ask them for an active Stellar address. |
-| `no_trustline` | The buyer's account does not have a trustline for USDC. This often happens if the buyer paid using another currency (like XLM) through a path payment. | Ask the buyer to open their Stellar wallet and add the USDC trustline, or ask them for an alternate address that accepts USDC. |
-| `trustline_not_authorized` | The buyer's USDC trustline has been revoked or frozen by the asset issuer. | The buyer must contact the asset issuer to restore trustline authorization or provide a different wallet address. |
-| `trustline_limit_exceeded` | The buyer's account has a custom trustline limit that is too low to receive the refund amount. | Ask the buyer to increase their trustline limit in their wallet settings. |
-| `memo_required` | The recipient account is an exchange or pooled account requiring a deposit memo (SEP-29). | Ask the buyer for their exchange deposit memo, enter it into the refund prompt, and proceed. |
+| `account_not_found` | The buyer's account does not exist on the ledger or was merged into another. | The refund cannot be sent to it from Quay. Arrange another way with the buyer. |
+| `no_trustline` | The account has no trustline for the asset. This can happen when the buyer paid with another asset through a path payment. | Ask the buyer to add the trustline, then check again. |
+| `trustline_not_authorized` | The asset issuer has not authorized the trustline. | The buyer must resolve it with the issuer. |
+| `trustline_limit_exceeded` | The buyer's trustline limit is too low for the amount. | Ask the buyer to raise the limit, or refund a smaller amount. |
 
 ---
 
 ## Common questions
 
 ### What if I close the browser window after preparing the refund?
-A prepared refund has a 300-second (5 minute) validity window. If you close the window without
-signing, the transaction expires. After expiration, the reserved amount is automatically released
-back to the refundable pool, and you can prepare a new refund whenever you are ready.
+A prepared refund is valid for 300 seconds. If you close the sheet without signing, the amount
+stays reserved until then, so **Refund** may be unavailable for up to five minutes. After that
+the amount is released and you can start again.
 
 ### Can I refund after cashing out?
 Yes. Link settlement and refunds are independent. If you have already cashed out the payment
