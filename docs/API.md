@@ -794,7 +794,7 @@ settled.
 
 ## Invoices
 
-> **Planned (behind `INVOICES_ENABLED`, not yet on `dev`):** The `/invoices` routes, `invoices:read` / `invoices:write` scopes, and `INVOICES_ENABLED` flag documented below are planned and not yet merged to `dev` or live. When implemented, they will ship behind `INVOICES_ENABLED`.
+> **Planned (behind `INVOICES_ENABLED`, not yet on `dev`):** The `/invoices` routes, `invoices:read` / `invoices:write` scopes, and `INVOICES_ENABLED` flag documented below are planned and not yet merged to `dev` or live. When implemented, they will ship behind `INVOICES_ENABLED`. Shapes, status codes and error names may change before then.
 
 Invoices allow merchants to bill clients with itemized line items, due dates, and
 sequential invoice numbers (`INV-0001`, `INV-0002`). When an invoice is issued,
@@ -846,7 +846,7 @@ Invoices record client details:
 
 ---
 
-## `POST /invoices`
+## `POST /invoices` *(planned)*
 
 **Requires auth** and the `invoices:write` scope. Creates a new invoice in `draft` status.
 Does not allocate an invoice number or create a payment link.
@@ -934,7 +934,7 @@ Honours [`Idempotency-Key`](#idempotency). Uses strict rate limiting.
 
 ---
 
-## `PATCH /invoices/:id`
+## `PATCH /invoices/:id` *(planned)*
 
 **Requires auth** and the `invoices:write` scope. Updates a `draft` invoice.
 Issued (`open`, `paid`, `overdue`) or `void` invoices cannot be modified.
@@ -955,7 +955,7 @@ Same fields as `POST /invoices`, all optional.
 
 ---
 
-## `DELETE /invoices/:id`
+## `DELETE /invoices/:id` *(planned)*
 
 **Requires auth** and the `invoices:write` scope. Deletes a `draft` invoice.
 Issued invoices cannot be deleted; use `POST /invoices/:id/void` instead.
@@ -977,7 +977,7 @@ Issued invoices cannot be deleted; use `POST /invoices/:id/void` instead.
 
 ---
 
-## `POST /invoices/:id/issue`
+## `POST /invoices/:id/issue` *(planned)*
 
 **Requires auth** and the `invoices:write` scope. Issues a `draft` invoice:
 1. Allocates the next sequential human-readable invoice number for the seller (e.g. `INV-0001`).
@@ -1035,7 +1035,7 @@ No request body.
 
 ---
 
-## `POST /invoices/:id/void`
+## `POST /invoices/:id/void` *(planned)*
 
 **Requires auth** and the `invoices:write` scope. Voids an `open` or `overdue` invoice.
 Cancels the underlying payment link via `cancelLink` so it can no longer be paid.
@@ -1057,7 +1057,7 @@ No request body.
 
 ---
 
-## `GET /invoices`
+## `GET /invoices` *(planned)*
 
 **Requires auth** and the `invoices:read` scope. Lists invoices for the authenticated seller.
 
@@ -1101,7 +1101,7 @@ GET /invoices?status=open&limit=10
 
 ---
 
-## `GET /invoices/:id`
+## `GET /invoices/:id` *(planned)*
 
 **Requires auth** and the `invoices:read` scope. Returns the full seller view of the invoice,
 including decrypted client email and address.
@@ -1117,7 +1117,7 @@ including decrypted client email and address.
 
 ---
 
-## `GET /invoices/:id/public`
+## `GET /invoices/:id/public` *(planned)*
 
 **Public — no auth.** The buyer-facing view of an issued invoice.
 Returns a safe whitelist of fields needed to review and pay the invoice.
@@ -1129,31 +1129,29 @@ Returns `404` for draft invoices (drafts are seller-private).
 **200**
 ```json
 {
-  "invoice": {
-    "id": "inv_k9x2m1p04z",
-    "number": "INV-0001",
-    "sellerDisplayName": "Creative Studio",
-    "clientName": "Acme Corp",
-    "lineItems": [
-      {
-        "description": "Backend integration consulting",
-        "quantity": 10,
-        "unitPrice": "150.00"
-      },
-      {
-        "description": "Deployment review",
-        "quantity": 1,
-        "unitPrice": "500.00"
-      }
-    ],
-    "total": "2000.00",
-    "assetCode": "USDC",
-    "issuedAt": 1792939000000,
-    "dueAt": 1793544000000,
-    "status": "open",
-    "linkId": "lnk_ueeh4nl1m1",
-    "notes": "Net 30 payment terms."
-  }
+  "id": "inv_k9x2m1p04z",
+  "number": "INV-0001",
+  "sellerDisplayName": "Creative Studio",
+  "clientName": "Acme Corp",
+  "lineItems": [
+    {
+      "description": "Backend integration consulting",
+      "quantity": 10,
+      "unitPrice": "150.00"
+    },
+    {
+      "description": "Deployment review",
+      "quantity": 1,
+      "unitPrice": "500.00"
+    }
+  ],
+  "total": "2000.00",
+  "assetCode": "USDC",
+  "issuedAt": 1792939000000,
+  "dueAt": 1793544000000,
+  "status": "open",
+  "linkId": "lnk_ueeh4nl1m1",
+  "notes": "Net 30 payment terms."
 }
 ```
 
@@ -1164,7 +1162,7 @@ Returns `404` for draft invoices (drafts are seller-private).
 
 ---
 
-## `GET /invoices/:id/pdf`
+## `GET /invoices/:id/pdf` *(planned)*
 
 **Requires auth** and the `invoices:read` scope. Downloads the issued invoice as an
 `application/pdf` document.
@@ -2542,7 +2540,7 @@ The `transfer` object contains the SEP-6 deposit instructions the seller's walle
 }
 ```
 
-#### Invoice events (`invoice.overdue`)
+#### Invoice events (`invoice.overdue`) *(planned)*
 Fired once when an issued, unpaid invoice reaches its due date (`now > dueAt`).
 ```json
 {
