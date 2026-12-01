@@ -1080,8 +1080,6 @@ have expired.
 
 ---
 
----
-
 ## Invoices
 
 > **Planned (behind `INVOICES_ENABLED`, not yet on `dev`):** The `/invoices` routes, `invoices:read` / `invoices:write` scopes, and `INVOICES_ENABLED` flag documented below are planned and not yet merged to `dev` or live. When implemented, they will ship behind `INVOICES_ENABLED`. Shapes, status codes and error names may change before then.
