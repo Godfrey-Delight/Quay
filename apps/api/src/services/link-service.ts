@@ -55,9 +55,13 @@ import {
   isNotFound,
   isRetryable,
   quoteStrictReceive,
+  priceImpactBps,
+  filterByPriceImpact,
   resolveAsset,
+  resolveRefundDestination,
   sendMaxFor,
   type PathQuote,
+  type RefundDestination,
   type StellarConfig,
 } from "@checkout/stellar";
 import { Horizon, Operation, StrKey, Transaction, type Asset, type Memo } from "@stellar/stellar-sdk";
@@ -73,9 +77,7 @@ import type { PathPaymentsConfig, PayOptions } from "../path-payments";
 export { AnchorHealth, AnchorHealthRegistry } from "./anchor-health";
 export type { AnchorHealthSnapshot, CircuitState, Sep10Probe, AnchorProbeConfig } from "./anchor-health";
 
-type RefundDestinationResolution =
-  | { kind: "ready" | "needs_memo"; destination: string }
-  | { kind: "account_gone" };
+type RefundDestinationResolution = RefundDestination;
 
 type RefundPreflightReason = CannotReceiveReason | "memo_required";
 
@@ -118,22 +120,6 @@ function decodeAccountDataValue(raw: string): string {
   const decoded = Buffer.from(raw, "base64").toString("utf8");
   if (decoded === "1" || decoded === "0") return decoded;
   return raw;
-}
-
-/**
- * TODO(2.14): replace with `resolveRefundDestination` from `@checkout/stellar`
- * (issue #533, https://github.com/determined-001/Quay/issues/533). That
- * version also keeps the payer's M-address. `link_payments` has no
- * `payer_muxed` column yet, so the destination here is the recorded G-address.
- * The memo flag still comes from the account's SEP-29 entry, not a constant.
- */
-export function resolveRefundDestination(
-  payment: { payer: string },
-  account: RefundAccountSnapshot,
-): RefundDestinationResolution {
-  if (!account.exists) return { kind: "account_gone" };
-  if (accountRequiresMemo(account.dataAttr)) return { kind: "needs_memo", destination: payment.payer };
-  return { kind: "ready", destination: payment.payer };
 }
 
 /** `<txHash>:<operationId>` as the preflight query names a recorded payment. */
@@ -606,6 +592,7 @@ export class LinkService {
         txHash: payment.txHash,
         operationId: payment.pagingToken,
         payer: payment.from,
+        payerMuxed: payment.fromMuxed ?? null,
         amount: normalizeAmount(payment.amount),
         asset: payment.asset,
         ledger: payment.ledger,
@@ -647,6 +634,7 @@ export class LinkService {
         txHash: payment.txHash,
         operationId: payment.pagingToken,
         payer: payment.from,
+        payerMuxed: payment.fromMuxed ?? null,
         amount: normalizeAmount(payment.amount),
         asset: payment.asset,
         ledger: payment.ledger,
@@ -952,15 +940,14 @@ export class LinkService {
     // Stamped before Horizon is asked, so a quote never claims to be younger
     // than it is.
     const quotedAt = (config.now ?? Date.now)();
-    let quotes: PathQuote[] = [];
-    // Nothing owed is nothing to quote, and Horizon refuses a zero amount.
-    if (toStroops(amount) > 0n) {
+    // Both amounts are asked of Horizon the same way and fail the same way.
+    const quoteFor = async (destAmount: string): Promise<PathQuote[]> => {
       try {
-        quotes = await quoteStrictReceive({
+        return await quoteStrictReceive({
           client: config.horizon,
           source: account,
           destAsset: link.asset,
-          destAmount: amount,
+          destAmount,
         });
       } catch (err) {
         // Horizon answers 404 for an account that is not on the ledger. Such a
@@ -981,20 +968,43 @@ export class LinkService {
           if (retryable) throw new HttpError(503, "horizon_unavailable", { retryable: true });
           throw new HttpError(502, "quote_failed", { retryable: false });
         }
+        return [];
       }
-    }
+    };
 
-    const options = quotes
-      .filter((quote) => config.sourceAssets.some((allowed) => assetEquals(allowed, quote.sourceAsset)))
-      .map((quote) => ({
-        sourceAsset: quote.sourceAsset,
-        sourceAmount: quote.sourceAmount,
-        sendMax: sendMaxFor(quote.sourceAmount, config.maxSlippageBps),
-        path: quote.path,
-        quotedAt,
-        expiresAt: quotedAt + config.quoteTtlMs,
-      }));
-    return { linkAsset: link.asset, amount, options };
+    // Nothing owed is nothing to quote, and Horizon refuses a zero amount.
+    const owed = toStroops(amount);
+    if (owed <= 0n) return { linkAsset: link.asset, amount, options: [] };
+
+    const allowed = (await quoteFor(amount)).filter((quote) =>
+      config.sourceAssets.some((asset) => assetEquals(asset, quote.sourceAsset)),
+    );
+
+    // A thin book prices the first units well and the last ones badly (issue
+    // 2.18). Each quote is held against what 1% of the amount costs per unit;
+    // an option whose price cannot be compared is not offered.
+    const slice = fromStroops((owed + 99n) / 100n);
+    const small = allowed.length > 0 ? await quoteFor(slice) : [];
+    const compared = allowed.flatMap((quote) => {
+      const reference = small.find((candidate) => assetEquals(candidate.sourceAsset, quote.sourceAsset));
+      if (!reference) return [];
+      const impact = priceImpactBps(
+        { sourceAmount: quote.sourceAmount, destAmount: amount },
+        { sourceAmount: reference.sourceAmount, destAmount: slice },
+      );
+      return [{ quote, priceImpactBps: impact }];
+    });
+    const { options: kept, reason } = filterByPriceImpact(compared, config.maxPriceImpactBps);
+
+    const options = kept.map(({ quote }) => ({
+      sourceAsset: quote.sourceAsset,
+      sourceAmount: quote.sourceAmount,
+      sendMax: sendMaxFor(quote.sourceAmount, config.maxSlippageBps),
+      path: quote.path,
+      quotedAt,
+      expiresAt: quotedAt + config.quoteTtlMs,
+    }));
+    return { linkAsset: link.asset, amount, options, ...(reason ? { reason } : {}) };
   }
 
   async cancelLink(id: string): Promise<PaymentLink> {
@@ -1911,7 +1921,9 @@ export class LinkService {
   /**
    * Whether `amount` of the link asset can land on the buyer who paid
    * `paymentKey` (`<txHash>:<operationId>`). Runs `assertCanReceive` against
-   * the recorded G-address and `resolveRefundDestination` (stubbed until 2.14).
+   * the recorded G-address, and resolves where the refund goes with
+   * `resolveRefundDestination` (issue 2.14): the M-address the buyer paid from
+   * when there was one, else the G-address.
    */
   async refundPreflight(linkId: string, paymentKey: string, amount: string): Promise<RefundPreflightResult> {
     const link = await this.deps.links.findById(linkId);
@@ -1927,7 +1939,10 @@ export class LinkService {
     if (!payment) throw new HttpError(404, "not_found");
 
     const account = await this.loadRefundAccount(payment.payer);
-    const resolution = resolveRefundDestination(payment, account);
+    const resolution = resolveRefundDestination(
+      { payer: payment.payer, payerMuxed: payment.payerMuxed ?? null },
+      account.exists ? { data_attr: account.dataAttr } : null,
+    );
     return checkRefundReceivingCapability(this.deps.rail, payment, link.asset, amount, resolution, account.dataAttr);
   }
 
